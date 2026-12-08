@@ -77,20 +77,24 @@ export default function App() {
         const quality = m.quality || `Slide ${index + 1}`;
         const type = (m.type || '').toLowerCase();
         const size = m.formattedSize || 'HD';
-        const thumb = m.thumbnail || m.cover || dataObj.thumbnail || '';
+        const thumb = m.thumbnail || m.cover || '';
 
         if (!url || ext === 'webm' || seenUrls.has(url)) return;
         seenUrls.add(url);
 
         const isImageUrl = /\.(jpg|jpeg|png|webp)(\?|$)/i.test(url);
-        const isImage = type === 'image' || type === 'photo' || ['jpg', 'jpeg', 'png', 'webp'].includes(ext) || isImageUrl;
+        const isImage =
+          type === 'image' ||
+          type === 'photo' ||
+          ['jpg', 'jpeg', 'png', 'webp'].includes(ext) ||
+          isImageUrl;
         const isAudio = type === 'audio' || ext === 'm4a' || ext === 'mp3';
 
         if (isImage) {
           images.push({
             url,
-            thumb: thumb || url,
-            label: m.quality ? `Photo (${m.quality})` : `Photo ${images.length + 1}`,
+            thumb: url, // Direct slide image URL so every carousel/story card shows its own real photo
+            label: `Slide ${images.length + 1} (${m.quality || 'HD'})`,
             size,
           });
         } else if (isAudio) {
@@ -115,10 +119,29 @@ export default function App() {
             icon = 'fa-film';
           }
 
-          videos.push({ url, thumb, label, size, btnClass, icon });
+          videos.push({
+            url,
+            thumb: thumb || dataObj.thumbnail || '',
+            label,
+            size,
+            btnClass,
+            icon,
+          });
         }
       });
     }
+
+    if (images.length === 0 && videos.length === 0 && dataObj?.thumbnail) {
+      images.push({
+        url: dataObj.thumbnail,
+        thumb: dataObj.thumbnail,
+        label: 'HD Photo',
+        size: 'Original',
+      });
+    }
+
+    return { videos, images, audios };
+  };
 
     // Fallback if Instagram single photo post returned only thumbnail and empty medias
     if (images.length === 0 && videos.length === 0 && dataObj?.thumbnail) {
