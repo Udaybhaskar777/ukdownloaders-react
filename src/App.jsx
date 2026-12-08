@@ -93,7 +93,7 @@ export default function App() {
         if (isImage) {
           images.push({
             url,
-            thumb: url, // Direct slide image URL so every carousel/story card shows its own real photo
+            thumb: url,
             label: `Slide ${images.length + 1} (${m.quality || 'HD'})`,
             size,
           });
@@ -143,19 +143,6 @@ export default function App() {
     return { videos, images, audios };
   };
 
-    // Fallback if Instagram single photo post returned only thumbnail and empty medias
-    if (images.length === 0 && videos.length === 0 && dataObj?.thumbnail) {
-      images.push({
-        url: dataObj.thumbnail,
-        thumb: dataObj.thumbnail,
-        label: 'HD Photo',
-        size: 'Original',
-      });
-    }
-
-    return { videos, images, audios };
-  };
-
   const handleExtract = async (e, overrideUrl = null) => {
     if (e) e.preventDefault();
     const targetUrl = (overrideUrl || videoUrl).trim();
@@ -178,7 +165,6 @@ export default function App() {
       } else {
         setResult(data);
         const parsed = parseMedias(data);
-        // Auto-select Photo tab if link is an Instagram photo post with no video
         if (parsed.videos.length === 0 && parsed.images.length > 0) {
           setActiveTab('imageTab');
         } else {
@@ -223,7 +209,6 @@ export default function App() {
   const handleForceDownload = async (url, mediaType, idx) => {
     setDownloadingIdx(idx);
 
-    // 1. AUDIO -> REAL MP3
     if (mediaType === 'audio') {
       try {
         await convertUrlToRealMp3(url, (msg) => setAudioStatus(msg));
@@ -236,7 +221,6 @@ export default function App() {
       return;
     }
 
-    // 2. PHOTO / CAROUSEL IMAGE -> PROXY DOWNLOAD AS .JPG
     if (mediaType === 'image') {
       try {
         const proxyUrl = `/api/thumbnail?url=${encodeURIComponent(url)}`;
@@ -260,7 +244,6 @@ export default function App() {
       return;
     }
 
-    // 3. VIDEO (MP4)
     try {
       const response = await fetch(url, { mode: 'cors' });
       const buffer = await response.arrayBuffer();
