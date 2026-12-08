@@ -24,12 +24,35 @@ export default function App() {
   }, [darkMode]);
 
   const detectPlatform = (url) => {
-    if (url.includes('youtube.com') || url.includes('youtu.be')) return { name: 'YouTube', icon: 'fa-youtube' };
-    if (url.includes('instagram.com')) return { name: 'Instagram', icon: 'fa-instagram' };
-    if (url.includes('twitter.com') || url.includes('x.com')) return { name: 'Twitter', icon: 'fa-twitter' };
-    if (url.includes('tiktok.com')) return { name: 'TikTok', icon: 'fa-tiktok' };
-    if (url.includes('facebook.com') || url.includes('fb.watch')) return { name: 'Facebook', icon: 'fa-facebook' };
-    return { name: 'Web', icon: 'fa-globe' };
+    const lower = url.toLowerCase();
+    if (lower.includes('youtube.com') || lower.includes('youtu.be')) {
+      return { name: 'YouTube', icon: 'fab fa-youtube' };
+    }
+    if (lower.includes('instagram.com')) {
+      if (lower.includes('/highlights/') || lower.includes('/s/')) {
+        return { name: 'Instagram Highlight', icon: 'fab fa-instagram' };
+      }
+      if (lower.includes('/stories/')) {
+        return { name: 'Instagram Story', icon: 'fab fa-instagram' };
+      }
+      if (lower.includes('/p/')) {
+        return { name: 'Instagram Post', icon: 'fab fa-instagram' };
+      }
+      if (lower.includes('/reel/') || lower.includes('/reels/')) {
+        return { name: 'Instagram Reel', icon: 'fab fa-instagram' };
+      }
+      return { name: 'Instagram', icon: 'fab fa-instagram' };
+    }
+    if (lower.includes('twitter.com') || lower.includes('x.com')) {
+      return { name: 'Twitter / X', icon: 'fab fa-twitter' };
+    }
+    if (lower.includes('tiktok.com')) {
+      return { name: 'TikTok', icon: 'fab fa-tiktok' };
+    }
+    if (lower.includes('facebook.com') || lower.includes('fb.watch')) {
+      return { name: 'Facebook', icon: 'fab fa-facebook' };
+    }
+    return { name: 'Web Media', icon: 'fas fa-globe' };
   };
 
   const saveToHistory = (url, title, thumbnail) => {
@@ -40,6 +63,76 @@ export default function App() {
     });
   };
 
+  // Parse Videos, Photos/Carousels & Audios cleanly
+  const parseMedias = (dataObj = result) => {
+    const videos = [];
+    const images = [];
+    const audios = [];
+    const seenUrls = new Set();
+
+    if (dataObj?.medias && Array.isArray(dataObj.medias)) {
+      dataObj.medias.forEach((m, index) => {
+        const url = m.url || '';
+        const ext = (m.extension || '').toLowerCase();
+        const quality = m.quality || `Slide ${index + 1}`;
+        const type = (m.type || '').toLowerCase();
+        const size = m.formattedSize || 'HD';
+        const thumb = m.thumbnail || m.cover || dataObj.thumbnail || '';
+
+        if (!url || ext === 'webm' || seenUrls.has(url)) return;
+        seenUrls.add(url);
+
+        const isImageUrl = /\.(jpg|jpeg|png|webp)(\?|$)/i.test(url);
+        const isImage = type === 'image' || type === 'photo' || ['jpg', 'jpeg', 'png', 'webp'].includes(ext) || isImageUrl;
+        const isAudio = type === 'audio' || ext === 'm4a' || ext === 'mp3';
+
+        if (isImage) {
+          images.push({
+            url,
+            thumb: thumb || url,
+            label: m.quality ? `Photo (${m.quality})` : `Photo ${images.length + 1}`,
+            size,
+          });
+        } else if (isAudio) {
+          audios.push({ url, label: 'Audio (MP3)', size });
+        } else {
+          let noAudio = false;
+          if (m.audio === false || m.hasAudio === false) noAudio = true;
+          if (url.toLowerCase().includes('av01') || url.toLowerCase().includes('avc1')) noAudio = true;
+          if (quality === '360p') noAudio = false;
+
+          const isHd = /720|1080|hd|mp4/i.test(quality);
+          let btnClass = 'dl-sd';
+          let icon = 'fa-video';
+          let label = quality === 'Standard' ? `Video ${videos.length + 1}` : quality;
+
+          if (noAudio) {
+            btnClass = 'dl-mute';
+            label += ' 🔇';
+            icon = 'fa-video-slash';
+          } else if (isHd) {
+            btnClass = 'dl-hd';
+            icon = 'fa-film';
+          }
+
+          videos.push({ url, thumb, label, size, btnClass, icon });
+        }
+      });
+    }
+
+    // Fallback if Instagram single photo post returned only thumbnail and empty medias
+    if (images.length === 0 && videos.length === 0 && dataObj?.thumbnail) {
+      images.push({
+        url: dataObj.thumbnail,
+        thumb: dataObj.thumbnail,
+        label: 'HD Photo',
+        size: 'Original',
+      });
+    }
+
+    return { videos, images, audios };
+  };
+
   const handleExtract = async (e, overrideUrl = null) => {
     if (e) e.preventDefault();
     const targetUrl = (overrideUrl || videoUrl).trim();
@@ -48,7 +141,6 @@ export default function App() {
     setLoading(true);
     setErrorMsg('');
     setResult(null);
-    setActiveTab('videoTab');
 
     try {
       const res = await fetch('/api/extract', {
@@ -62,7 +154,14 @@ export default function App() {
         setErrorMsg(data.error || 'Could not process link.');
       } else {
         setResult(data);
-        saveToHistory(targetUrl, data.title || 'Media Found', data.thumbnail || '');
+        const parsed = parseMedias(data);
+        // Auto-select Photo tab if link is an Instagram photo post with no video
+        if (parsed.videos.length === 0 && parsed.images.length > 0) {
+          setActiveTab('imageTab');
+        } else {
+          setActiveTab('videoTab');
+        }
+        saveToHistory(targetUrl, data.title || 'Instagram / Web Media', data.thumbnail || parsed.images[0]?.thumb || '');
       }
     } catch (err) {
       setErrorMsg('Network Error: ' + err.message);
@@ -71,7 +170,7 @@ export default function App() {
     }
   };
 
-  // --- ANDROID SHARE TARGET & URL PARAM AUTO-EXTRACT ---
+  // Android Share Target & URL Param Auto-Extract
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const sharedText = params.get('url') || params.get('text') || params.get('title') || '';
@@ -98,11 +197,11 @@ export default function App() {
     }
   };
 
-  const handleForceDownload = async (url, filename, isAudio, idx) => {
+  const handleForceDownload = async (url, mediaType, idx) => {
     setDownloadingIdx(idx);
 
-    // 1. REAL MP3 CONVERSION (Genuine .mp3 file for ringtones & editors)
-    if (isAudio) {
+    // 1. AUDIO -> REAL MP3
+    if (mediaType === 'audio') {
       try {
         await convertUrlToRealMp3(url, (msg) => setAudioStatus(msg));
       } catch (err) {
@@ -114,7 +213,31 @@ export default function App() {
       return;
     }
 
-    // 2. VIDEO (MP4): Direct original stream (Insta Story / WhatsApp Status 100% safe)
+    // 2. PHOTO / CAROUSEL IMAGE -> PROXY DOWNLOAD AS .JPG
+    if (mediaType === 'image') {
+      try {
+        const proxyUrl = `/api/thumbnail?url=${encodeURIComponent(url)}`;
+        const response = await fetch(proxyUrl);
+        if (!response.ok) throw new Error('Proxy fallback');
+        const blob = await response.blob();
+        const blobUrl = window.URL.createObjectURL(blob);
+
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = `ukdownloaders_${Date.now()}.jpg`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => window.URL.revokeObjectURL(blobUrl), 150);
+      } catch {
+        window.open(`/api/thumbnail?url=${encodeURIComponent(url)}`, '_blank');
+      } finally {
+        setDownloadingIdx(null);
+      }
+      return;
+    }
+
+    // 3. VIDEO (MP4)
     try {
       const response = await fetch(url, { mode: 'cors' });
       const buffer = await response.arrayBuffer();
@@ -123,15 +246,15 @@ export default function App() {
 
       const a = document.createElement('a');
       a.href = blobUrl;
-      a.download = 'ukdownloaders.mp4';
+      a.download = `ukdownloaders_${Date.now()}.mp4`;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      setTimeout(() => window.URL.revokeObjectURL(blobUrl), 100);
+      setTimeout(() => window.URL.revokeObjectURL(blobUrl), 150);
     } catch {
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'ukdownloaders.mp4';
+      a.download = `ukdownloaders_${Date.now()}.mp4`;
       a.target = '_blank';
       document.body.appendChild(a);
       a.click();
@@ -141,55 +264,7 @@ export default function App() {
     }
   };
 
-  // Parse Videos & Audios cleanly
-  const parseMedias = () => {
-    const videos = [];
-    const audios = [];
-    const seenAudioUrls = new Set();
-
-    if (result?.medias && Array.isArray(result.medias)) {
-      result.medias.forEach((m) => {
-        const url = m.url || '';
-        const ext = m.extension || '';
-        const quality = m.quality || 'Standard';
-        const type = m.type || 'video';
-        const size = m.formattedSize || 'N/A';
-
-        if (!url || ext === 'webm') return;
-
-        let noAudio = false;
-        if (m.audio === false || m.hasAudio === false) noAudio = true;
-        if (url.toLowerCase().includes('av01') || url.toLowerCase().includes('avc1')) noAudio = true;
-        if (quality === '360p') noAudio = false;
-
-        if (type === 'audio' || ext === 'm4a' || ext === 'mp3') {
-          if (!seenAudioUrls.has(url)) {
-            seenAudioUrls.add(url);
-            audios.push({ url, label: 'Audio', size });
-          }
-        } else {
-          const isHd = /720|1080|hd/i.test(quality);
-          let btnClass = 'dl-sd';
-          let icon = 'fa-video';
-          let label = quality;
-
-          if (noAudio) {
-            btnClass = 'dl-mute';
-            label += ' 🔇';
-            icon = 'fa-video-slash';
-          } else if (isHd) {
-            btnClass = 'dl-hd';
-            icon = 'fa-film';
-          }
-
-          videos.push({ url, label, size, btnClass, icon });
-        }
-      });
-    }
-    return { videos, audios };
-  };
-
-  const { videos, audios } = parseMedias();
+  const { videos, images, audios } = parseMedias();
   const platform = detectPlatform(videoUrl);
 
   return (
@@ -212,7 +287,9 @@ export default function App() {
 
         <div className="tool-box">
           <h1>Universal Media Downloader</h1>
-          <p className="subtitle">Supports YouTube, Instagram Reels, Twitter X, TikTok & more.</p>
+          <p className="subtitle">
+            Download Instagram Reels, Posts, Carousels, Stories, Highlights, YouTube, X &amp; TikTok.
+          </p>
 
           <form onSubmit={handleExtract}>
             <div className="input-group">
@@ -226,7 +303,7 @@ export default function App() {
               </button>
               <input
                 type="url"
-                placeholder="Paste video link here..."
+                placeholder="Paste Reel, Post, Story, Highlight or Video link..."
                 required
                 value={videoUrl}
                 onChange={(e) => setVideoUrl(e.target.value)}
@@ -272,22 +349,35 @@ export default function App() {
           {result && !loading && (
             <div className="result-area">
               <div className="platform-badge">
-                <i className={`fab ${platform.icon}`}></i> {platform.name} Detected
+                <i className={platform.icon}></i> {platform.name} Detected
               </div>
 
               <div className="preview-box">
-                {result.thumbnail && <img src={result.thumbnail} alt="Thumbnail" loading="lazy" />}
+                {(result.thumbnail || images[0]?.thumb) && (
+                  <img src={result.thumbnail || images[0]?.thumb} alt="Thumbnail" loading="lazy" />
+                )}
                 <div className="video-title">{result.title || 'Media Found Successfully'}</div>
               </div>
 
               <div className="tabs">
-                <button
-                  type="button"
-                  className={`tab-btn ${activeTab === 'videoTab' ? 'active' : ''}`}
-                  onClick={() => setActiveTab('videoTab')}
-                >
-                  Video ({videos.length})
-                </button>
+                {videos.length > 0 && (
+                  <button
+                    type="button"
+                    className={`tab-btn ${activeTab === 'videoTab' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('videoTab')}
+                  >
+                    Videos ({videos.length})
+                  </button>
+                )}
+                {images.length > 0 && (
+                  <button
+                    type="button"
+                    className={`tab-btn ${activeTab === 'imageTab' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('imageTab')}
+                  >
+                    Photos / Slides ({images.length})
+                  </button>
+                )}
                 {audios.length > 0 && (
                   <button
                     type="button"
@@ -303,11 +393,12 @@ export default function App() {
                     className={`tab-btn ${activeTab === 'thumbTab' ? 'active' : ''}`}
                     onClick={() => setActiveTab('thumbTab')}
                   >
-                    Thumbnail
+                    Cover
                   </button>
                 )}
               </div>
 
+              {/* VIDEOS / STORY VIDEO SLIDES */}
               {activeTab === 'videoTab' && (
                 <div className="link-grid">
                   {videos.length > 0 ? (
@@ -315,7 +406,7 @@ export default function App() {
                       <button
                         key={i}
                         type="button"
-                        onClick={() => handleForceDownload(v.url, 'ukdownloaders.mp4', false, `v-${i}`)}
+                        onClick={() => handleForceDownload(v.url, 'video', `v-${i}`)}
                         className={`dl-link ${v.btnClass}`}
                       >
                         <span>
@@ -326,18 +417,55 @@ export default function App() {
                       </button>
                     ))
                   ) : (
-                    <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>No video streams found.</p>
+                    <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+                      No video streams found — check the Photos / Slides tab!
+                    </p>
                   )}
                 </div>
               )}
 
+              {/* PHOTOS / CAROUSELS / STORY PHOTO SLIDES */}
+              {activeTab === 'imageTab' && (
+                <div className="link-grid">
+                  {images.map((img, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => handleForceDownload(img.url, 'image', `img-${i}`)}
+                      className="dl-link dl-hd"
+                      style={{ flexDirection: 'column', alignItems: 'stretch', gap: '8px', padding: '10px' }}
+                    >
+                      <img
+                        src={`/api/thumbnail?url=${encodeURIComponent(img.thumb)}`}
+                        alt={img.label}
+                        loading="lazy"
+                        style={{
+                          width: '100%',
+                          height: '135px',
+                          objectFit: 'cover',
+                          borderRadius: '8px',
+                        }}
+                      />
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span>
+                          <i className={`fas ${downloadingIdx === `img-${i}` ? 'fa-bolt fa-spin' : 'fa-image'}`}></i>{' '}
+                          {downloadingIdx === `img-${i}` ? 'Saving JPG...' : img.label}
+                        </span>
+                        <span className="size-badge">JPG</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* AUDIO */}
               {activeTab === 'audioTab' && (
                 <div className="link-grid">
                   {audios.map((a, i) => (
                     <button
                       key={i}
                       type="button"
-                      onClick={() => handleForceDownload(a.url, 'ukdownloaders-audio.mp3', true, `a-${i}`)}
+                      onClick={() => handleForceDownload(a.url, 'audio', `a-${i}`)}
                       className="dl-link dl-audio"
                     >
                       <span>
@@ -350,11 +478,12 @@ export default function App() {
                 </div>
               )}
 
+              {/* COVER THUMBNAIL */}
               {activeTab === 'thumbTab' && result.thumbnail && (
                 <div className="link-grid">
                   <a href={`/api/thumbnail?url=${encodeURIComponent(result.thumbnail)}`} className="dl-link dl-thumb">
                     <span>
-                      <i className="fas fa-image"></i> Save HD Image
+                      <i className="fas fa-image"></i> Save Cover Image
                     </span>
                   </a>
                 </div>
@@ -392,7 +521,7 @@ export default function App() {
                   }}
                 >
                   <img
-                    src={item.thumbnail || 'https://via.placeholder.com/150x85?text=No+Image'}
+                    src={item.thumbnail || 'https://via.placeholder.com/150x85?text=Media'}
                     className="history-thumb"
                     alt="thumb"
                   />
@@ -412,18 +541,43 @@ export default function App() {
         </p>
         <p style={{ marginTop: '6px' }}>
           &copy; 2026 UK Downloaders. Made with <i className="fas fa-heart" style={{ color: '#ff4757' }}></i> by{' '}
-          <a href="#privacy" onClick={(e) => { e.preventDefault(); setShowPrivacy(!showPrivacy); }} className="author-name">
+          <a
+            href="#privacy"
+            onClick={(e) => {
+              e.preventDefault();
+              setShowPrivacy(!showPrivacy);
+            }}
+            className="author-name"
+          >
             Uday Bhaskar N
           </a>{' '}
           •{' '}
-          <a href="#privacy" onClick={(e) => { e.preventDefault(); setShowPrivacy(!showPrivacy); }} style={{ color: 'var(--primary)' }}>
+          <a
+            href="#privacy"
+            onClick={(e) => {
+              e.preventDefault();
+              setShowPrivacy(!showPrivacy);
+            }}
+            style={{ color: 'var(--primary)' }}
+          >
             Privacy Policy
           </a>
         </p>
 
         {showPrivacy && (
-          <div style={{ maxWidth: '650px', margin: '18px auto 0', textAlign: 'left', padding: '16px', background: 'var(--bg-color)', borderRadius: '12px', fontSize: '0.82rem' }}>
-            <strong>Privacy Policy:</strong> UK Downloaders does not store any downloaded videos or user search history on our servers. All recent download history is saved locally on your own browser device.
+          <div
+            style={{
+              maxWidth: '650px',
+              margin: '18px auto 0',
+              textAlign: 'left',
+              padding: '16px',
+              background: 'var(--bg-color)',
+              borderRadius: '12px',
+              fontSize: '0.82rem',
+            }}
+          >
+            <strong>Privacy Policy:</strong> UK Downloaders does not store any downloaded videos or user search history on
+            our servers. All recent download history is saved locally on your own browser device.
           </div>
         )}
       </footer>
